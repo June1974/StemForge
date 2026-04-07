@@ -48,7 +48,11 @@ NoteSlicerBridge::SlicerThread::SlicerThread (const juce::File& input,
 
 void NoteSlicerBridge::SlicerThread::run()
 {
-    juce::String command = "python slice_notes.py"
+    auto appDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    auto projectRoot = appDir.getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory();
+    auto scriptFile = projectRoot.getChildFile ("Python").getChildFile ("slice_notes.py");
+
+    juce::String command = juce::String ("python \"") + scriptFile.getFullPathName() + "\""
         " --input \"" + inputFile.getFullPathName() + "\""
         " --output \"" + outputDir.getFullPathName() + "\""
         " --type " + type;
@@ -191,7 +195,7 @@ NoteSlicerBridge::SliceResult NoteSlicerBridge::SlicerThread::parseJsonResult (
             if (filePath.isNotEmpty())
             {
                 juce::File f (filePath);
-                info.file = f.isAbsolutePath() ? f : outDir.getChildFile (filePath);
+                info.file = juce::File::isAbsolutePath (filePath) ? f : outDir.getChildFile (filePath);
             }
 
             info.rootNote     = static_cast<int> (item.getProperty ("root_note", 60));

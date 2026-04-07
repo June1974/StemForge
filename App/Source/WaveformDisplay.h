@@ -1,5 +1,7 @@
 #pragma once
-#include <JuceHeader.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 class WaveformDisplay : public juce::Component,
                         public juce::ChangeListener,
@@ -20,6 +22,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
+    void mouseMove (const juce::MouseEvent& e) override;
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
@@ -31,6 +34,12 @@ private:
     double xToTime (float x) const;
     float timeToX (double time) const;
     void drawTimeRuler (juce::Graphics& g, juce::Rectangle<int> area);
+    void drawMarker (juce::Graphics& g, float x, int waveTop, int waveBottom,
+                     const juce::String& label, juce::Colour colour, bool isStart);
+    juce::String formatTimeShort (double seconds) const;
+
+    enum class DragTarget { None, NewSelection, MoveStart, MoveEnd };
+    DragTarget hitTestMarker (float x) const;
 
     juce::AudioThumbnailCache thumbnailCache { 5 };
     juce::AudioThumbnail thumbnail;
@@ -43,13 +52,17 @@ private:
     double selectionStart = 0.0;
     double selectionEnd   = 0.0;
     bool hasSelection     = false;
-    bool isDragging       = false;
+
+    DragTarget currentDrag = DragTarget::None;
 
     double playheadPos = 0.0;
 
     double sampleRate = 44100.0;
 
-    static constexpr int rulerHeight = 20;
+    static constexpr int rulerHeight = 22;
+    static constexpr float markerWidth = 3.0f;
+    static constexpr float markerHandleSize = 12.0f;
+    static constexpr float markerHitZone = 8.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformDisplay)
 };

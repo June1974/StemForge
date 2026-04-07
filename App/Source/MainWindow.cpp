@@ -46,96 +46,95 @@ MainContentComponent::MainContentComponent()
     transportControls = std::make_unique<TransportControls> (transportSource);
     addAndMakeVisible (*transportControls);
 
+    playbackMonitor = std::make_unique<SelectionPlaybackMonitor> (*this);
+
     transportControls->onPlay = [this]()
     {
         if (readerSource != nullptr)
         {
             auto sel = waveformDisplay->getSelectionRange();
-            if (! sel.isEmpty())
+            if (! sel.isEmpty() && currentSampleRate > 0)
             {
-                double startSec = sel.getStart() / currentSampleRate;
-                transportSource.setPosition (startSec);
+                selectionStartSec = sel.getStart() / currentSampleRate;
+                selectionEndSec   = sel.getEnd() / currentSampleRate;
+                playingSelection  = true;
+                transportSource.setPosition (selectionStartSec);
+                transportSource.start();
+                playbackMonitor->startTimerHz (30);
             }
-            transportSource.start();
+            else
+            {
+                playingSelection = false;
+                transportSource.setPosition (0.0);
+                transportSource.start();
+            }
         }
     };
 
     transportControls->onStop = [this]()
     {
         transportSource.stop();
-        transportSource.setPosition (0.0);
+        playbackMonitor->stopTimer();
+        playingSelection = false;
+        if (currentSampleRate > 0)
+        {
+            auto sel = waveformDisplay->getSelectionRange();
+            if (! sel.isEmpty())
+                transportSource.setPosition (sel.getStart() / currentSampleRate);
+            else
+                transportSource.setPosition (0.0);
+        }
     };
 
     transportControls->onPause = [this]()
     {
         transportSource.stop();
+        playbackMonitor->stopTimer();
     };
+
+    // Separate button (only visible after file loaded)
+    separateButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4CAF50));
+    separateButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    separateButton.onClick = [this] { startSeparation(); };
+    addChildComponent (separateButton);
 
     // Stem separator
     stemSeparator = std::make_unique<StemSeparator>();
 
-    // Stem panel (initially hidden)
+    // Stem panel (shown after separation)
     stemPanel = std::make_unique<StemPanel> (audioLoader.getFormatManager(), deviceManager);
     addChildComponent (*stemPanel);
 
-    // Sample preview
+    // Sample preview (shown when building VST3 for a stem)
     samplePreview = std::make_unique<SamplePreview> (audioLoader.getFormatManager(), deviceManager);
     addChildComponent (*samplePreview);
 
-    // Skin editor
+    // Skin editor (shown when building VST3)
     skinEditor = std::make_unique<SkinEditor>();
     addChildComponent (*skinEditor);
 
-    // Export panel
+    // Export panel (shown when building VST3)
     exportPanel = std::make_unique<ExportPanel>();
-    addAndMakeVisible (*exportPanel);
-
-    exportPanel->onBuild = [this] (const ExportPanel::ExportSettings& settings)
+    exportPanel->setSkinEditor (skinEditor.get());
+    exportPanel->onBuildComplete = [this] (bool success, const juce::String& message)
     {
-        if (stemPanel == nullptr)
-            return;
-
-        auto skinSettings = skinEditor->getSkinSettings();
-
-        VST3Builder builder;
-        VST3Builder::BuildConfig config;
-        config.instrumentName = settings.instrumentName;
-        config.vendorName     = settings.vendorName;
-        config.category       = settings.category;
-        config.outputDir      = settings.outputDir;
-        config.installToSystem = settings.installToSystem;
-        config.backgroundImage = skinSettings.backgroundImage;
-        config.logoImage       = skinSettings.logoImage;
-        config.knobColour      = skinSettings.knobColour;
-        config.sliderColour    = skinSettings.sliderColour;
-        config.textColour      = skinSettings.textColour;
-
-        // Gather sample files from the sample preview
-        if (samplePreview->isVisible())
-            config.sampleFiles = samplePreview->getSampleFiles();
-
-        auto result = builder.build (config);
-
-        if (result.success)
+        if (success)
         {
-            updateStatusBar ("VST3 built successfully: " + result.outputPath.getFullPathName());
+            updateStatusBar ("VST3 built: " + message);
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                "Build Complete",
-                "VST3 bundle created at:\n" + result.outputPath.getFullPathName());
+                "VST3 Created!", "Your VST3 instrument has been built:\n" + message
+                + "\n\nYou can load it in Cubase or Studio One.");
         }
         else
-        {
-            updateStatusBar ("Build failed: " + result.errorMessage);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                "Build Failed", result.errorMessage);
-        }
+            updateStatusBar ("Build failed: " + message);
     };
+    addChildComponent (*exportPanel);
 
     // Status bar
     statusBar.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF2D2D2D));
     statusBar.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
     statusBar.setFont (juce::FontOptions (14.0f));
-    statusBar.setText ("Ready", juce::dontSendNotification);
+    statusBar.setText ("Open a WAV or MP3 file to begin  (File > Open)", juce::dontSendNotification);
     statusBar.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (statusBar);
 
@@ -152,6 +151,15 @@ MainContentComponent::~MainContentComponent()
 void MainContentComponent::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xFF1E1E1E));
+
+    // Instructions when no file loaded
+    if (appState == AppState::Empty)
+    {
+        g.setColour (juce::Colours::grey);
+        g.setFont (juce::FontOptions (20.0f));
+        g.drawText ("Open an audio file to start (File > Open Audio File)",
+                     getLocalBounds().reduced (40), juce::Justification::centred);
+    }
 }
 
 void MainContentComponent::resized()
@@ -161,32 +169,43 @@ void MainContentComponent::resized()
     menuBar->setBounds (area.removeFromTop (25));
     statusBar.setBounds (area.removeFromBottom (24));
 
-    auto topSection = area.removeFromTop (area.getHeight() / 3);
-    transportControls->setBounds (topSection.removeFromBottom (40));
+    // Waveform + transport (top section)
+    auto waveformHeight = (appState == AppState::StemsSeparated || appState == AppState::BuildingVST3) ? 150 : 250;
+    auto topSection = area.removeFromTop (waveformHeight);
+
+    auto transportRow = topSection.removeFromBottom (40);
     waveformDisplay->setBounds (topSection);
 
+    // Transport + Separate button on same row
+    if (separateButton.isVisible())
+    {
+        separateButton.setBounds (transportRow.removeFromRight (180).reduced (4));
+    }
+    transportControls->setBounds (transportRow);
+
+    // Stem panel (middle - takes up space after separation)
     if (stemPanel->isVisible())
     {
-        auto middleSection = area.removeFromTop (area.getHeight() / 2);
-        stemPanel->setBounds (middleSection);
+        auto stemHeight = (appState == AppState::BuildingVST3) ? 200 : area.getHeight();
+        stemPanel->setBounds (area.removeFromTop (stemHeight));
     }
 
-    // Bottom panels split horizontally
-    auto bottomArea = area;
-    int panelCount = 0;
-    if (samplePreview->isVisible()) panelCount++;
-    if (skinEditor->isVisible()) panelCount++;
-    panelCount++; // export panel always visible
+    // VST3 Build panels (bottom - only when building)
+    if (appState == AppState::BuildingVST3)
+    {
+        auto buildArea = area;
+        auto leftHalf = buildArea.removeFromLeft (buildArea.getWidth() / 2);
 
-    int panelWidth = panelCount > 0 ? bottomArea.getWidth() / panelCount : bottomArea.getWidth();
+        // Left: sample preview
+        if (samplePreview->isVisible())
+            samplePreview->setBounds (leftHalf);
 
-    if (samplePreview->isVisible())
-        samplePreview->setBounds (bottomArea.removeFromLeft (panelWidth));
-
-    if (skinEditor->isVisible())
-        skinEditor->setBounds (bottomArea.removeFromLeft (panelWidth));
-
-    exportPanel->setBounds (bottomArea);
+        // Right: skin editor on top, export on bottom
+        if (skinEditor->isVisible())
+            skinEditor->setBounds (buildArea.removeFromTop (buildArea.getHeight() / 2));
+        if (exportPanel->isVisible())
+            exportPanel->setBounds (buildArea);
+    }
 }
 
 juce::StringArray MainContentComponent::getMenuBarNames()
@@ -194,7 +213,7 @@ juce::StringArray MainContentComponent::getMenuBarNames()
     return { "File" };
 }
 
-juce::PopupMenu MainContentComponent::getMenuForIndex (int menuIndex, const juce::String& /*menuName*/)
+juce::PopupMenu MainContentComponent::getMenuForIndex (int menuIndex, const juce::String&)
 {
     juce::PopupMenu menu;
 
@@ -208,7 +227,7 @@ juce::PopupMenu MainContentComponent::getMenuForIndex (int menuIndex, const juce
     return menu;
 }
 
-void MainContentComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
+void MainContentComponent::menuItemSelected (int menuItemID, int)
 {
     switch (menuItemID)
     {
@@ -235,7 +254,32 @@ void MainContentComponent::openFile()
             auto loadResult = audioLoader.loadFile (file);
             if (loadResult.success)
             {
-                onFileLoaded (file, loadResult.buffer, loadResult.sampleRate);
+                currentFile = file;
+                currentBuffer = std::move (loadResult.buffer);
+                currentSampleRate = loadResult.sampleRate;
+
+                // Display waveform
+                waveformDisplay->setSource (file);
+
+                // Set up transport
+                auto* reader = audioLoader.getFormatManager().createReaderFor (file);
+                if (reader != nullptr)
+                {
+                    readerSource = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
+                    transportSource.setSource (readerSource.get(), 0, nullptr, reader->sampleRate);
+                }
+
+                // Show separate button, hide everything else
+                appState = AppState::FileLoaded;
+                separateButton.setVisible (true);
+                stemPanel->setVisible (false);
+                samplePreview->setVisible (false);
+                skinEditor->setVisible (false);
+                exportPanel->setVisible (false);
+
+                resized();
+                updateStatusBar ("Loaded: " + file.getFileName()
+                    + "  |  Select a region on the waveform, then click 'Separate Instruments'");
             }
             else
             {
@@ -247,55 +291,53 @@ void MainContentComponent::openFile()
         });
 }
 
-void MainContentComponent::onFileLoaded (const juce::File& file, juce::AudioBuffer<float>& buffer, double sampleRate)
+void MainContentComponent::startSeparation()
 {
-    currentFile = file;
-    currentBuffer = std::move (buffer);
-    currentSampleRate = sampleRate;
+    if (currentFile == juce::File{})
+        return;
 
-    // Display waveform
-    waveformDisplay->setSource (file);
-
-    // Set up transport
-    auto* reader = audioLoader.getFormatManager().createReaderFor (file);
-    if (reader != nullptr)
+    // Warn if no selection
     {
-        readerSource = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
-        transportSource.setSource (readerSource.get(), 0, nullptr, reader->sampleRate);
+        auto sel = waveformDisplay->getSelectionRange();
+        if (sel.isEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "No Selection",
+                "Please drag on the waveform to select the region you want to isolate first.");
+            return;
+        }
     }
 
-    // Reset UI
-    stemPanel->setVisible (false);
-    samplePreview->setVisible (false);
-    skinEditor->setVisible (false);
+    appState = AppState::Separating;
+    separateButton.setEnabled (false);
+    separateButton.setButtonText ("Separating...");
 
-    updateStatusBar ("Loaded: " + file.getFileName()
-        + " | " + juce::String (currentSampleRate, 0) + " Hz"
-        + " | " + juce::String (currentBuffer.getNumSamples() / currentSampleRate, 2) + " sec");
-
-    // Launch stem separation
+    // Create temp output dir
     juce::File tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                             .getChildFile ("StemForge_" + juce::String (juce::Time::currentTimeMillis()));
     tempDir.createDirectory();
 
-    juce::File inputFile = file;
+    juce::File inputFile = currentFile;
 
-    // If there is a selection, export it first
-    auto sel = waveformDisplay->getSelectionRange();
-    if (! sel.isEmpty())
+    // If there is a selection, export only that region
+    auto selRange = waveformDisplay->getSelectionRange();
+    if (! selRange.isEmpty())
     {
         inputFile = tempDir.getChildFile ("selection.wav");
-        audioLoader.saveRegionToWav (currentBuffer, currentSampleRate, sel, inputFile);
+        audioLoader.saveRegionToWav (currentBuffer, currentSampleRate, selRange, inputFile);
+        updateStatusBar ("Separating selected region... (this may take several minutes on CPU)");
     }
-
-    updateStatusBar ("Separating stems...");
+    else
+    {
+        updateStatusBar ("Separating full track... (this may take several minutes on CPU)");
+    }
 
     stemSeparator->separate (inputFile, tempDir,
         [this] (float progress)
         {
             juce::MessageManager::callAsync ([this, progress]()
             {
-                updateStatusBar ("Separating stems... " + juce::String (int (progress * 100)) + "%");
+                updateStatusBar ("Separating... " + juce::String (int (progress * 100)) + "%");
             });
         },
         [this] (const StemSeparator::StemPaths& paths)
@@ -309,64 +351,105 @@ void MainContentComponent::onFileLoaded (const juce::File& file, juce::AudioBuff
 
 void MainContentComponent::onStemsSeparated (const StemSeparator::StemPaths& paths)
 {
-    if (paths.vocals.existsAsFile())
+    separateButton.setEnabled (true);
+    separateButton.setButtonText ("Separate Instruments");
+
+    if (paths.vocals.existsAsFile() || paths.bass.existsAsFile()
+        || paths.drums.existsAsFile() || paths.other.existsAsFile())
     {
+        appState = AppState::StemsSeparated;
+
         stemPanel->loadStems (paths);
         stemPanel->setVisible (true);
-        skinEditor->setVisible (true);
 
-        // Set up note slicing for each stem
+        // When user clicks "Build VST3" on a stem strip
         stemPanel->onSliceRequested = [this] (const juce::File& stemFile, const juce::String& type)
         {
-            updateStatusBar ("Slicing notes for " + stemFile.getFileNameWithoutExtension() + "...");
-
-            auto slicerBridge = std::make_shared<NoteSlicerBridge>();
-            juce::File outputDir = stemFile.getParentDirectory().getChildFile (
-                stemFile.getFileNameWithoutExtension() + "_slices");
-            outputDir.createDirectory();
-
-            slicerBridge->slice (stemFile, outputDir, type,
-                [this, slicerBridge] (const NoteSlicerBridge::SliceResult& result)
-                {
-                    juce::MessageManager::callAsync ([this, result]()
-                    {
-                        if (result.success && ! result.slices.empty())
-                        {
-                            samplePreview->loadSlices (result);
-                            samplePreview->setVisible (true);
-                            resized();
-                            updateStatusBar ("Notes sliced: " + juce::String (result.slices.size()) + " samples found");
-                        }
-                        else
-                        {
-                            updateStatusBar ("Note slicing failed: " + result.errorMessage);
-                        }
-                    });
-                });
+            showBuildVST3Panel (stemFile, stemFile.getFileNameWithoutExtension());
         };
 
         resized();
-        updateStatusBar ("Stems separated successfully");
+        updateStatusBar ("Separation complete! Listen to each stem, then click 'Slice Notes' to build a VST3.");
     }
     else
     {
-        updateStatusBar ("Stem separation failed");
+        appState = AppState::FileLoaded;
+        updateStatusBar ("Separation failed. Check that Python and Demucs are installed.");
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-            "Separation Failed", "Could not separate stems. Check that Python and Demucs are installed.");
+            "Separation Failed",
+            "Could not separate stems.\n\n"
+            "Make sure Python and Demucs are installed:\n"
+            "  pip install demucs torch librosa soundfile");
     }
 }
 
-void MainContentComponent::onNotesSliced (const juce::File& /*stemFile*/, const NoteSlicerBridge::SliceResult& result)
+void MainContentComponent::showBuildVST3Panel (const juce::File& stemFile, const juce::String& stemName)
 {
-    if (result.success)
-    {
-        samplePreview->loadSlices (result);
-        samplePreview->setVisible (true);
-        resized();
-    }
+    currentStemFile = stemFile;
+    currentStemName = stemName;
+    appState = AppState::BuildingVST3;
+
+    updateStatusBar ("Slicing notes for " + stemName + "...");
+
+    // Determine type: drums = percussive, everything else = melodic
+    juce::String sliceType = (stemName.containsIgnoreCase ("drum")) ? "percussive" : "melodic";
+
+    auto slicerBridge = std::make_shared<NoteSlicerBridge>();
+    juce::File outputDir = stemFile.getParentDirectory().getChildFile (stemName + "_slices");
+    outputDir.createDirectory();
+
+    slicerBridge->slice (stemFile, outputDir, sliceType,
+        [this, slicerBridge, stemName, outputDir] (const NoteSlicerBridge::SliceResult& result)
+        {
+            juce::MessageManager::callAsync ([this, result, stemName, outputDir]()
+            {
+                if (result.success && ! result.slices.empty())
+                {
+                    samplePreview->loadSlices (result);
+                    samplePreview->setVisible (true);
+
+                    exportPanel->setSamplesDirectory (outputDir);
+                    exportPanel->setVisible (true);
+
+                    skinEditor->setVisible (true);
+
+                    resized();
+                    updateStatusBar (stemName + ": " + juce::String (result.slices.size())
+                        + " samples detected. Customize the skin and click 'Build VST3'.");
+                }
+                else
+                {
+                    updateStatusBar ("Note slicing failed for " + stemName + ": " + result.errorMessage);
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                        "Slicing Failed", "Could not detect notes in " + stemName + ".\n" + result.errorMessage);
+
+                    // Still allow building without slicing
+                    exportPanel->setSamplesDirectory (currentStemFile.getParentDirectory());
+                    exportPanel->setVisible (true);
+                    skinEditor->setVisible (true);
+                    resized();
+                }
+            });
+        });
 }
 
 void MainContentComponent::updateStatusBar (const juce::String& message)
 {
     statusBar.setText (message, juce::dontSendNotification);
+}
+
+void MainContentComponent::SelectionPlaybackMonitor::timerCallback()
+{
+    // Update playhead on waveform
+    double pos = owner.transportSource.getCurrentPosition();
+    owner.waveformDisplay->setPlayheadPosition (pos);
+
+    // Stop at end of selection
+    if (owner.playingSelection && pos >= owner.selectionEndSec)
+    {
+        owner.transportSource.stop();
+        owner.transportSource.setPosition (owner.selectionStartSec);
+        owner.playingSelection = false;
+        stopTimer();
+    }
 }

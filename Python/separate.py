@@ -86,10 +86,10 @@ def separate(
 ) -> dict:
     """
     Run Demucs separation and save stems as WAV files.
-
     Returns a dict of stem_name -> output file path.
     """
-    from demucs.api import Separator
+    from demucs.pretrained import get_model
+    from demucs.apply import apply_model
 
     input_path = os.path.abspath(input_path)
     output_dir = os.path.abspath(output_dir)
@@ -101,44 +101,40 @@ def separate(
 
     # Determine device
     if torch.cuda.is_available():
-        device = "cuda"
+        device = torch.device("cuda")
         logger.info("Using CUDA device: %s", torch.cuda.get_device_name(0))
     else:
-        device = "cpu"
+        device = torch.device("cpu")
         logger.info("Using CPU (no CUDA available)")
 
     # Load audio
     audio, sr = load_audio(input_path, target_sr=44100)
 
-    # Create separator
+    # Load model
     logger.info("Loading Demucs model: %s", model_name)
-    separator = Separator(model=model_name, device=device)
+    model = get_model(model_name)
+    model.to(device)
     logger.info("Model loaded successfully")
 
-    # Convert to torch tensor: shape (channels, samples)
-    audio_tensor = torch.from_numpy(audio).float()
+    # Convert to torch tensor: shape (batch, channels, samples)
+    audio_tensor = torch.from_numpy(audio).float().unsqueeze(0).to(device)
 
     # Run separation
-    logger.info("Running separation...")
-    origin, separated = separator.separate_tensor(audio_tensor)
+    logger.info("Running separation... (this may take a few minutes)")
+    with torch.no_grad():
+        sources = apply_model(model, audio_tensor, device=device)
 
-    # Demucs returns stems keyed by source name
-    # Standard stems: drums, bass, other, vocals
-    stem_map = {
-        "vocals": "vocals",
-        "bass": "bass",
-        "drums": "drums",
-        "other": "other",
-    }
+    # sources shape: (batch, num_sources, channels, samples)
+    sources = sources[0]  # remove batch dim -> (num_sources, channels, samples)
+
+    # Get source names from model
+    source_names = model.sources  # e.g. ['drums', 'bass', 'other', 'vocals']
+    logger.info("Model sources: %s", source_names)
 
     result_paths = {}
 
-    for stem_name, demucs_key in stem_map.items():
-        if demucs_key not in separated:
-            logger.warning("Stem '%s' not found in model output, skipping", demucs_key)
-            continue
-
-        stem_audio = separated[demucs_key].cpu().numpy()  # (channels, samples)
+    for i, name in enumerate(source_names):
+        stem_audio = sources[i].cpu().numpy()  # (channels, samples)
 
         # Transpose to (samples, channels) for soundfile
         stem_audio = stem_audio.T
@@ -146,10 +142,10 @@ def separate(
         # Clip to prevent distortion
         stem_audio = np.clip(stem_audio, -1.0, 1.0)
 
-        out_path = os.path.join(output_dir, f"{stem_name}.wav")
+        out_path = os.path.join(output_dir, f"{name}.wav")
         sf.write(out_path, stem_audio, sr, subtype="FLOAT")
-        result_paths[stem_name] = out_path
-        logger.info("Saved %s -> %s", stem_name, out_path)
+        result_paths[name] = out_path
+        logger.info("Saved %s -> %s", name, out_path)
 
     logger.info("Separation complete. %d stems saved.", len(result_paths))
     return result_paths

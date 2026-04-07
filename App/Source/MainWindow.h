@@ -1,5 +1,7 @@
 #pragma once
-#include <JuceHeader.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "AudioLoader.h"
 #include "WaveformDisplay.h"
 #include "TransportControls.h"
@@ -26,10 +28,13 @@ public:
     void menuItemSelected (int menuItemID, int topLevelMenuIndex) override;
 
 private:
+    enum class AppState { Empty, FileLoaded, Separating, StemsSeparated, BuildingVST3 };
+    AppState appState = AppState::Empty;
+
     void openFile();
-    void onFileLoaded (const juce::File& file, juce::AudioBuffer<float>& buffer, double sampleRate);
+    void startSeparation();
     void onStemsSeparated (const StemSeparator::StemPaths& paths);
-    void onNotesSliced (const juce::File& stemFile, const NoteSlicerBridge::SliceResult& result);
+    void showBuildVST3Panel (const juce::File& stemFile, const juce::String& stemName);
     void updateStatusBar (const juce::String& message);
 
     AudioLoader audioLoader;
@@ -37,8 +42,12 @@ private:
 
     std::unique_ptr<WaveformDisplay> waveformDisplay;
     std::unique_ptr<TransportControls> transportControls;
+    juce::TextButton separateButton { "Separate Instruments" };
+
     std::unique_ptr<StemSeparator> stemSeparator;
     std::unique_ptr<StemPanel> stemPanel;
+
+    // VST3 build panel (shown per stem on demand)
     std::unique_ptr<SamplePreview> samplePreview;
     std::unique_ptr<SkinEditor> skinEditor;
     std::unique_ptr<ExportPanel> exportPanel;
@@ -53,6 +62,25 @@ private:
     juce::File currentFile;
     juce::AudioBuffer<float> currentBuffer;
     double currentSampleRate = 0.0;
+
+    // Selection playback bounds (in seconds)
+    double selectionStartSec = 0.0;
+    double selectionEndSec   = 0.0;
+    bool playingSelection    = false;
+
+    // Currently selected stem for VST3 build
+    juce::File currentStemFile;
+    juce::String currentStemName;
+
+    // Timer to stop at selection end
+    class SelectionPlaybackMonitor : public juce::Timer
+    {
+    public:
+        MainContentComponent& owner;
+        SelectionPlaybackMonitor (MainContentComponent& o) : owner (o) {}
+        void timerCallback() override;
+    };
+    std::unique_ptr<SelectionPlaybackMonitor> playbackMonitor;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainContentComponent)
 };

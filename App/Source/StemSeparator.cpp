@@ -51,7 +51,12 @@ StemSeparator::SeparationThread::SeparationThread (const juce::File& input,
 void StemSeparator::SeparationThread::run()
 {
     // Build command: python separate.py --input <wav> --output <dir>
-    juce::String command = "python separate.py"
+    auto appDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    // Navigate from build/App/StemForgeApp_artefacts/Release/ up to project root
+    auto projectRoot = appDir.getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory();
+    auto scriptFile = projectRoot.getChildFile ("Python").getChildFile ("separate.py");
+
+    juce::String command = juce::String ("python \"") + scriptFile.getFullPathName() + "\""
         + " --input \"" + inputFile.getFullPathName() + "\""
         + " --output \"" + outputDir.getFullPathName() + "\"";
 
@@ -179,7 +184,7 @@ StemSeparator::StemPaths StemSeparator::SeparationThread::parseJsonOutput (
             {
                 juce::String pathStr = val.toString();
                 juce::File f (pathStr);
-                if (f.isAbsolutePath())
+                if (juce::File::isAbsolutePath (pathStr))
                     return f;
                 return outDir.getChildFile (pathStr);
             }
