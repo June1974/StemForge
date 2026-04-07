@@ -16,22 +16,38 @@ SkinEditor::SkinEditor()
     addAndMakeVisible (logoPathLabel);
     logoButton.onClick = [this] { chooseLogoImage(); };
 
+    addAndMakeVisible (knobImageLabel);
+    addAndMakeVisible (knobImageButton);
+    addAndMakeVisible (knobImagePathLabel);
+    knobImageButton.onClick = [this] { chooseKnobImage(); };
+
     addAndMakeVisible (knobColourLabel);
     addAndMakeVisible (knobColourButton);
+    updateButtonColour (knobColourButton, knobColour);
     knobColourButton.onClick = [this] { pickColour (knobColour, knobColourButton); };
 
     addAndMakeVisible (sliderColourLabel);
     addAndMakeVisible (sliderColourButton);
+    updateButtonColour (sliderColourButton, sliderColour);
     sliderColourButton.onClick = [this] { pickColour (sliderColour, sliderColourButton); };
 
     addAndMakeVisible (textColourLabel);
     addAndMakeVisible (textColourButton);
+    updateButtonColour (textColourButton, textColour);
     textColourButton.onClick = [this] { pickColour (textColour, textColourButton); };
 
     setSize (400, 400);
 }
 
 SkinEditor::~SkinEditor() = default;
+
+void SkinEditor::updateButtonColour (juce::TextButton& button, juce::Colour colour)
+{
+    button.setColour (juce::TextButton::buttonColourId, colour);
+    // Use contrasting text colour
+    button.setColour (juce::TextButton::textColourOffId,
+                      colour.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white);
+}
 
 void SkinEditor::paint (juce::Graphics& g)
 {
@@ -45,16 +61,23 @@ void SkinEditor::paint (juce::Graphics& g)
     if (previewBg.isValid())
         g.drawImage (previewBg, previewArea.toFloat(), juce::RectanglePlacement::stretchToFit);
 
-    // Draw mock knobs with current colours
+    // Draw mock knobs - use image if available, otherwise coloured circles
     auto knobArea = previewArea.reduced (20);
     int knobSize = 40;
     for (int i = 0; i < 4; ++i)
     {
         auto kb = knobArea.removeFromLeft (knobSize + 10).removeFromTop (knobSize);
-        g.setColour (knobColour);
-        g.drawEllipse (kb.toFloat(), 3.0f);
-        g.setColour (sliderColour);
-        g.fillEllipse (kb.reduced (8).toFloat());
+        if (previewKnob.isValid())
+        {
+            g.drawImage (previewKnob, kb.toFloat(), juce::RectanglePlacement::centred);
+        }
+        else
+        {
+            g.setColour (knobColour);
+            g.drawEllipse (kb.toFloat(), 3.0f);
+            g.setColour (sliderColour);
+            g.fillEllipse (kb.reduced (8).toFloat());
+        }
     }
 
     g.setColour (textColour);
@@ -91,6 +114,12 @@ void SkinEditor::resized()
 
     bounds.removeFromTop (5);
     r = row();
+    knobImageLabel.setBounds (r.removeFromLeft (120));
+    knobImageButton.setBounds (r.removeFromLeft (80));
+    knobImagePathLabel.setBounds (r);
+
+    bounds.removeFromTop (5);
+    r = row();
     knobColourLabel.setBounds (r.removeFromLeft (120));
     knobColourButton.setBounds (r.removeFromLeft (80));
 
@@ -111,6 +140,7 @@ SkinConfig SkinEditor::getSkinConfig() const
     config.instrumentName = nameEditor.getText();
     config.backgroundImage = backgroundFile;
     config.logoImage = logoFile;
+    config.knobImage = knobFile;
     config.knobColour = knobColour;
     config.sliderColour = sliderColour;
     config.textColour = textColour;
@@ -155,27 +185,56 @@ void SkinEditor::chooseLogoImage()
         });
 }
 
+void SkinEditor::chooseKnobImage()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Choose knob image (PNG filmstrip or single knob)",
+        juce::File(), "*.png;*.jpg;*.jpeg");
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this] (const juce::FileChooser& fc)
+        {
+            auto result = fc.getResult();
+            if (result.existsAsFile())
+            {
+                knobFile = result;
+                knobImagePathLabel.setText (result.getFileName(), juce::dontSendNotification);
+                previewKnob = juce::ImageFileFormat::loadFrom (result);
+                repaint();
+            }
+        });
+}
+
 void SkinEditor::pickColour (juce::Colour& target, juce::TextButton& button)
 {
-    colourSelector = std::make_unique<juce::ColourSelector> (
-        juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace);
-    colourSelector->setCurrentColour (target);
-    colourSelector->setSize (300, 400);
-    colourSelector->addChangeListener (this);
+    // Remember which colour we're editing
+    activeColourTarget = &target;
+    activeColourButton = &button;
 
-    juce::CallOutBox::launchAsynchronously (std::move (colourSelector), button.getScreenBounds(), nullptr);
+    auto selector = std::make_unique<juce::ColourSelector> (
+        juce::ColourSelector::showColourAtTop
+        | juce::ColourSelector::showSliders
+        | juce::ColourSelector::showColourspace);
+
+    selector->setCurrentColour (target);
+    selector->setSize (300, 400);
+    selector->addChangeListener (this);
+
+    // The CallOutBox takes ownership but we can still listen to changes
+    juce::CallOutBox::launchAsynchronously (std::move (selector), button.getScreenBounds(), nullptr);
 }
 
 void SkinEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (auto* cs = dynamic_cast<juce::ColourSelector*> (source))
     {
-        // Update whichever colour was last picked
+        auto newColour = cs->getCurrentColour();
+
+        if (activeColourTarget != nullptr)
+            *activeColourTarget = newColour;
+
+        if (activeColourButton != nullptr)
+            updateButtonColour (*activeColourButton, newColour);
+
         repaint();
     }
-}
-
-void SkinEditor::updatePreview()
-{
-    repaint();
 }

@@ -20,9 +20,14 @@ public:
         // Skin
         juce::File backgroundImage;
         juce::File logoImage;
-        juce::Colour knobColour   = juce::Colour (0xFF00D4AA);
-        juce::Colour sliderColour = juce::Colour (0xFF0088FF);
-        juce::Colour textColour   = juce::Colours::white;
+        juce::File knobImage;
+        juce::Colour backgroundColour = juce::Colour (0xff1e1e2e);
+        juce::Colour knobColour       = juce::Colour (0xFF00D4AA);
+        juce::Colour sliderColour     = juce::Colour (0xFF0088FF);
+        juce::Colour textColour       = juce::Colours::white;
+        juce::Colour accentColour     = juce::Colour (0xfff38ba8);
+        juce::Colour headerColour     = juce::Colour (0xff181825);
+        juce::Colour panelColour      = juce::Colour (0xff313244);
     };
 
     struct BuildResult

@@ -36,6 +36,8 @@ private:
     void onStemsSeparated (const StemSeparator::StemPaths& paths);
     void showBuildVST3Panel (const juce::File& stemFile, const juce::String& stemName);
     void updateStatusBar (const juce::String& message);
+    bool tryOpenAudioDevice();
+    void showAudioSettings();
 
     AudioLoader audioLoader;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
@@ -57,6 +59,7 @@ private:
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer audioSourcePlayer;
     juce::AudioTransportSource transportSource;
+    bool audioDeviceReady = false;
     std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
 
     juce::File currentFile;

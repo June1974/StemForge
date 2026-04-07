@@ -199,15 +199,36 @@ void StemForgeAudioProcessor::findBundlePath()
 
 void StemForgeAudioProcessor::loadResources()
 {
+    // Debug log for diagnostics
+    auto logFile = resourcesDir.getParentDirectory().getParentDirectory().getChildFile ("StemForgeSampler_debug.log");
+    juce::FileLogger debugLog (logFile, "StemForge Sampler Debug Log", 0);
+
+    debugLog.logMessage ("=== Loading Resources ===");
+    debugLog.logMessage ("Bundle path: " + bundlePath.getFullPathName());
+    debugLog.logMessage ("Resources dir: " + resourcesDir.getFullPathName());
+    debugLog.logMessage ("Resources exists: " + juce::String (resourcesDir.isDirectory() ? "YES" : "NO"));
+
     auto instrumentFile = resourcesDir.getChildFile ("instrument.json");
-    skinLoader.loadFromJson (instrumentFile);
+    debugLog.logMessage ("instrument.json exists: " + juce::String (instrumentFile.existsAsFile() ? "YES" : "NO"));
+
+    bool skinOk = skinLoader.loadFromJson (instrumentFile);
+    debugLog.logMessage ("Skin loaded: " + juce::String (skinOk ? "YES" : "NO"));
+    debugLog.logMessage ("Instrument name: " + skinLoader.getInstrumentName());
+    debugLog.logMessage ("Has background image: " + juce::String (skinLoader.hasBackgroundImage() ? "YES" : "NO"));
+    debugLog.logMessage ("Has knob image: " + juce::String (skinLoader.hasKnobImage() ? "YES" : "NO"));
 
     auto mappingFile = resourcesDir.getChildFile ("mapping.json");
     auto samplesDir = resourcesDir.getChildFile ("samples");
     if (! samplesDir.isDirectory())
         samplesDir = resourcesDir; // samples might be directly in Resources/
 
-    sampleEngine.loadMapping (mappingFile, samplesDir);
+    debugLog.logMessage ("mapping.json exists: " + juce::String (mappingFile.existsAsFile() ? "YES" : "NO"));
+    debugLog.logMessage ("samples dir: " + samplesDir.getFullPathName());
+    debugLog.logMessage ("samples dir exists: " + juce::String (samplesDir.isDirectory() ? "YES" : "NO"));
+
+    bool mappingOk = sampleEngine.loadMapping (mappingFile, samplesDir);
+    debugLog.logMessage ("Mapping loaded: " + juce::String (mappingOk ? "YES" : "NO"));
+    debugLog.logMessage ("=== Done ===");
 }
 
 const juce::String StemForgeAudioProcessor::getName() const

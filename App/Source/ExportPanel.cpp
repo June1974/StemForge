@@ -142,9 +142,15 @@ void ExportPanel::startBuild()
         auto skin = skinEditorRef->getSkinConfig();
         config.backgroundImage = skin.backgroundImage;
         config.logoImage = skin.logoImage;
+        config.knobImage = skin.knobImage;
         config.knobColour = skin.knobColour;
         config.sliderColour = skin.sliderColour;
         config.textColour = skin.textColour;
+        // Derive panel/header/accent from the chosen colours
+        config.backgroundColour = juce::Colour (0xff1e1e2e);
+        config.headerColour     = juce::Colour (0xff181825);
+        config.panelColour      = juce::Colour (0xff313244);
+        config.accentColour     = skin.knobColour.brighter (0.3f);
     }
 
     progressBar.setVisible (true);

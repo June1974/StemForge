@@ -16,17 +16,37 @@ SampleEngine::~SampleEngine() {}
 bool SampleEngine::loadMapping (const juce::File& mappingJsonFile, const juce::File& samplesDir)
 {
     if (! mappingJsonFile.existsAsFile())
+    {
+        DBG ("Mapping file not found: " + mappingJsonFile.getFullPathName());
         return false;
+    }
 
     auto jsonText = mappingJsonFile.loadFileAsString();
     auto parsed = juce::JSON::parse (jsonText);
 
-    if (! parsed.isArray())
+    // Support both formats:
+    // 1. Direct array: [{"file": ..., "root_note": ...}, ...]
+    // 2. Object with samples key: {"instrument": "...", "samples": [...]}
+    juce::var samplesArray;
+
+    if (parsed.isArray())
+    {
+        samplesArray = parsed;
+    }
+    else if (parsed.isObject())
+    {
+        samplesArray = parsed.getProperty ("samples", {});
+    }
+
+    if (! samplesArray.isArray())
+    {
+        DBG ("No valid samples array found in mapping.json");
         return false;
+    }
 
     mappings.clear();
 
-    auto* arr = parsed.getArray();
+    auto* arr = samplesArray.getArray();
     if (arr == nullptr)
         return false;
 
@@ -37,19 +57,63 @@ bool SampleEngine::loadMapping (const juce::File& mappingJsonFile, const juce::F
             continue;
 
         SampleMapping mapping;
-        mapping.noteMin       = obj->getProperty ("note_min");
-        mapping.noteMax       = obj->getProperty ("note_max");
-        mapping.velocityMin   = obj->getProperty ("velocity_min");
-        mapping.velocityMax   = obj->getProperty ("velocity_max");
-        mapping.rootNote      = obj->getProperty ("root_note");
+
+        // Support both key naming conventions
+        mapping.rootNote = static_cast<int> (obj->getProperty ("root_note"));
+
+        // lo_note/hi_note (from slicer) or note_min/note_max (legacy)
+        if (obj->hasProperty ("lo_note"))
+        {
+            mapping.noteMin = static_cast<int> (obj->getProperty ("lo_note"));
+            mapping.noteMax = static_cast<int> (obj->getProperty ("hi_note"));
+        }
+        else
+        {
+            mapping.noteMin = static_cast<int> (obj->getProperty ("note_min"));
+            mapping.noteMax = static_cast<int> (obj->getProperty ("note_max"));
+        }
+
+        // lo_vel/hi_vel or velocity_min/velocity_max
+        if (obj->hasProperty ("lo_vel"))
+        {
+            mapping.velocityMin = static_cast<int> (obj->getProperty ("lo_vel"));
+            mapping.velocityMax = static_cast<int> (obj->getProperty ("hi_vel"));
+        }
+        else
+        {
+            mapping.velocityMin = static_cast<int> (obj->getProperty ("velocity_min"));
+            mapping.velocityMax = static_cast<int> (obj->getProperty ("velocity_max"));
+        }
+
+        // Ensure valid ranges
+        if (mapping.noteMin == 0 && mapping.noteMax == 0)
+        {
+            mapping.noteMin = juce::jmax (0, mapping.rootNote - 2);
+            mapping.noteMax = juce::jmin (127, mapping.rootNote + 2);
+        }
+        // Fix inverted ranges (bug in zone computation with duplicate notes)
+        if (mapping.noteMin > mapping.noteMax)
+            std::swap (mapping.noteMin, mapping.noteMax);
+        // Ensure root note is within the zone
+        if (mapping.rootNote < mapping.noteMin || mapping.rootNote > mapping.noteMax)
+        {
+            mapping.noteMin = juce::jmax (0, mapping.rootNote - 2);
+            mapping.noteMax = juce::jmin (127, mapping.rootNote + 2);
+        }
+        if (mapping.velocityMax == 0)
+            mapping.velocityMax = 127;
+
         mapping.roundRobinGroup = obj->hasProperty ("round_robin") ? static_cast<int> (obj->getProperty ("round_robin")) : 0;
-        mapping.filename      = obj->getProperty ("file").toString();
+        mapping.filename = obj->getProperty ("file").toString();
 
         if (mapping.filename.isEmpty())
             continue;
 
-        // Load the audio file
-        auto sampleFile = samplesDir.getChildFile (mapping.filename);
+        // Load the audio file - try relative to samplesDir first, then relative to mapping file
+        juce::File sampleFile = samplesDir.getChildFile (mapping.filename);
+        if (! sampleFile.existsAsFile())
+            sampleFile = mappingJsonFile.getParentDirectory().getChildFile (mapping.filename);
+
         if (! sampleFile.existsAsFile())
         {
             DBG ("Sample file not found: " + sampleFile.getFullPathName());
@@ -68,6 +132,9 @@ bool SampleEngine::loadMapping (const juce::File& mappingJsonFile, const juce::F
             static_cast<int> (reader->lengthInSamples));
 
         reader->read (mapping.buffer.get(), 0, static_cast<int> (reader->lengthInSamples), 0, true, true);
+
+        DBG ("Loaded sample: " + mapping.filename + " root=" + juce::String (mapping.rootNote)
+            + " range=" + juce::String (mapping.noteMin) + "-" + juce::String (mapping.noteMax));
 
         mappings.push_back (std::move (mapping));
     }

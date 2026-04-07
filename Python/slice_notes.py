@@ -213,40 +213,39 @@ def compute_note_zones(midi_notes: list[int]) -> list[tuple[int, int]]:
     Compute (lo_note, hi_note) zones for each sample.
     Zone boundaries are the midpoints between adjacent unique detected pitches.
     Covers the full MIDI range [0, 127].
+    Handles duplicate root notes correctly.
     """
     if not midi_notes:
         return []
 
     n = len(midi_notes)
-    zones = []
 
-    # Sort by MIDI note to establish ordering, but preserve original indices
-    indexed = sorted(enumerate(midi_notes), key=lambda x: x[1])
+    # Get sorted unique notes and their boundaries
+    unique_sorted = sorted(set(midi_notes))
+    num_unique = len(unique_sorted)
 
-    # Compute boundaries based on sorted order
-    sorted_notes = [note for _, note in indexed]
-    boundaries = []
-
-    for i in range(n):
+    # Build boundaries for each unique note
+    note_to_zone = {}
+    for i, note in enumerate(unique_sorted):
         if i == 0:
             lo = 0
         else:
-            lo = (sorted_notes[i - 1] + sorted_notes[i]) // 2 + 1
+            lo = (unique_sorted[i - 1] + note) // 2 + 1
 
-        if i == n - 1:
+        if i == num_unique - 1:
             hi = 127
         else:
-            hi = (sorted_notes[i] + sorted_notes[i + 1]) // 2
+            hi = (note + unique_sorted[i + 1]) // 2
 
-        boundaries.append((lo, hi))
+        # Ensure lo <= hi and note is within zone
+        lo = min(lo, note)
+        hi = max(hi, note)
+        note_to_zone[note] = (lo, hi)
 
-    # Map back to original order
-    zone_map = {}
-    for (orig_idx, _), (lo, hi) in zip(indexed, boundaries):
-        zone_map[orig_idx] = (lo, hi)
-
-    for i in range(n):
-        zones.append(zone_map[i])
+    # Map each sample to its zone based on root note
+    zones = []
+    for note in midi_notes:
+        zones.append(note_to_zone[note])
 
     return zones
 

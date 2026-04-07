@@ -23,9 +23,11 @@ public:
 
     juce::Image getBackgroundImage() const     { return backgroundImage; }
     juce::Image getLogoImage() const           { return logoImage; }
+    juce::Image getKnobImage() const           { return knobImage; }
 
     bool hasBackgroundImage() const            { return backgroundImage.isValid(); }
     bool hasLogoImage() const                  { return logoImage.isValid(); }
+    bool hasKnobImage() const                  { return knobImage.isValid(); }
 
     juce::File getResourcesDir() const         { return resourcesDir; }
 
@@ -43,6 +45,7 @@ private:
 
     juce::Image backgroundImage;
     juce::Image logoImage;
+    juce::Image knobImage;
 
     juce::File resourcesDir;
 

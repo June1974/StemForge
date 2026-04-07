@@ -8,6 +8,7 @@ struct SkinConfig
     juce::String instrumentName = "StemForge Instrument";
     juce::File backgroundImage;
     juce::File logoImage;
+    juce::File knobImage;         // Custom knob filmstrip image
     juce::Colour knobColour   { 0xff89b4fa };
     juce::Colour sliderColour { 0xffa6e3a1 };
     juce::Colour textColour   { 0xffcdd6f4 };
@@ -37,6 +38,10 @@ private:
     juce::TextButton logoButton { "Choose..." };
     juce::Label logoPathLabel;
 
+    juce::Label knobImageLabel { {}, "Knob Image:" };
+    juce::TextButton knobImageButton { "Choose..." };
+    juce::Label knobImagePathLabel;
+
     juce::Label knobColourLabel { {}, "Knob Colour:" };
     juce::TextButton knobColourButton { "Pick" };
 
@@ -52,18 +57,24 @@ private:
 
     juce::File backgroundFile;
     juce::File logoFile;
+    juce::File knobFile;
+    juce::Image previewKnob;
     juce::Colour knobColour   { 0xff89b4fa };
     juce::Colour sliderColour { 0xffa6e3a1 };
     juce::Colour textColour   { 0xffcdd6f4 };
 
     std::unique_ptr<juce::FileChooser> fileChooser;
-    std::unique_ptr<juce::ColourSelector> colourSelector;
+
+    // Track which colour is being edited
+    juce::Colour* activeColourTarget = nullptr;
+    juce::TextButton* activeColourButton = nullptr;
 
     void chooseBackgroundImage();
     void chooseLogoImage();
+    void chooseKnobImage();
     void pickColour (juce::Colour& target, juce::TextButton& button);
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void updatePreview();
+    void updateButtonColour (juce::TextButton& button, juce::Colour colour);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkinEditor)
 };

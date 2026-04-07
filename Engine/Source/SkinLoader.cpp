@@ -58,6 +58,9 @@ bool SkinLoader::loadFromJson (const juce::File& jsonFile)
 
             if (skinObj->hasProperty ("logo_image"))
                 logoImage = loadImage (skinObj->getProperty ("logo_image").toString());
+
+            if (skinObj->hasProperty ("knob_image"))
+                knobImage = loadImage (skinObj->getProperty ("knob_image").toString());
         }
     }
 

@@ -26,11 +26,8 @@ void MainWindow::closeButtonPressed()
 //==============================================================================
 MainContentComponent::MainContentComponent()
 {
-    // Audio device setup
-    auto result = deviceManager.initialiseWithDefaultDevices (0, 2);
-    if (result.isNotEmpty())
-        juce::Logger::writeToLog ("Audio device init error: " + result);
-
+    // Audio device setup - non-blocking, retries on play
+    audioDeviceReady = tryOpenAudioDevice();
     deviceManager.addAudioCallback (&audioSourcePlayer);
     audioSourcePlayer.setSource (&transportSource);
 
@@ -50,9 +47,27 @@ MainContentComponent::MainContentComponent()
 
     transportControls->onPlay = [this]()
     {
+        // Retry audio device if not ready
+        if (! audioDeviceReady || deviceManager.getCurrentAudioDevice() == nullptr)
+        {
+            audioDeviceReady = tryOpenAudioDevice();
+            if (! audioDeviceReady)
+            {
+                updateStatusBar ("Audio device unavailable. Close Studio One / other audio apps, then try File > Audio Settings.");
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    "Audio Device Error",
+                    "Cannot open audio output.\n\n"
+                    "Please close Studio One, HP Audio Control, or any other app using audio, "
+                    "then try again.\n\n"
+                    "You can also go to File > Audio Settings to pick a different device.");
+                return;
+            }
+        }
+
         if (readerSource != nullptr)
         {
             auto sel = waveformDisplay->getSelectionRange();
+
             if (! sel.isEmpty() && currentSampleRate > 0)
             {
                 selectionStartSec = sel.getStart() / currentSampleRate;
@@ -134,7 +149,10 @@ MainContentComponent::MainContentComponent()
     statusBar.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF2D2D2D));
     statusBar.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
     statusBar.setFont (juce::FontOptions (14.0f));
-    statusBar.setText ("Open a WAV or MP3 file to begin  (File > Open)", juce::dontSendNotification);
+    if (audioDeviceReady)
+        statusBar.setText ("Open a WAV or MP3 file to begin  (File > Open)", juce::dontSendNotification);
+    else
+        statusBar.setText ("WARNING: No audio device available. Close other audio apps, then use File > Audio Settings.", juce::dontSendNotification);
     statusBar.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (statusBar);
 
@@ -221,6 +239,8 @@ juce::PopupMenu MainContentComponent::getMenuForIndex (int menuIndex, const juce
     {
         menu.addItem (1, "Open Audio File...");
         menu.addSeparator();
+        menu.addItem (3, "Audio Settings...");
+        menu.addSeparator();
         menu.addItem (2, "Exit");
     }
 
@@ -233,8 +253,71 @@ void MainContentComponent::menuItemSelected (int menuItemID, int)
     {
         case 1: openFile(); break;
         case 2: juce::JUCEApplication::getInstance()->systemRequestedQuit(); break;
+        case 3: showAudioSettings(); break;
         default: break;
     }
+}
+
+bool MainContentComponent::tryOpenAudioDevice()
+{
+    // If already open, nothing to do
+    if (deviceManager.getCurrentAudioDevice() != nullptr)
+        return true;
+
+    // Try default first
+    auto result = deviceManager.initialiseWithDefaultDevices (0, 2);
+    if (result.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
+        return true;
+
+    // Try each device type manually (WASAPI, DirectSound, etc.)
+    auto& types = deviceManager.getAvailableDeviceTypes();
+    for (auto* type : types)
+    {
+        deviceManager.setCurrentAudioDeviceType (type->getTypeName(), true);
+
+        // Try with default device names
+        result = deviceManager.initialise (0, 2, nullptr, true);
+        if (result.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
+            return true;
+
+        // Try each individual output device for this type
+        auto deviceNames = type->getDeviceNames (false); // false = output devices
+        for (auto& devName : deviceNames)
+        {
+            juce::AudioDeviceManager::AudioDeviceSetup setup;
+            setup.outputDeviceName = devName;
+            setup.sampleRate = 44100;
+            setup.bufferSize = 512;
+            setup.outputChannels.setRange (0, 2, true);
+
+            result = deviceManager.setAudioDeviceSetup (setup, true);
+            if (result.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
+                return true;
+        }
+    }
+
+    return false;
+}
+
+void MainContentComponent::showAudioSettings()
+{
+    auto* selector = new juce::AudioDeviceSelectorComponent (
+        deviceManager, 0, 0, 0, 2, false, false, true, false);
+    selector->setSize (500, 400);
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (selector);
+    options.dialogTitle = "Audio Settings";
+    options.dialogBackgroundColour = juce::Colour (0xff1e1e2e);
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+
+    options.launchAsync();
+
+    // After dialog closes, check if we now have a device
+    // (We can't easily detect dialog close, so just mark as potentially ready)
+    audioDeviceReady = (deviceManager.getCurrentAudioDevice() != nullptr);
 }
 
 void MainContentComponent::openFile()

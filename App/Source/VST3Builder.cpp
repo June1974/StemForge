@@ -144,6 +144,9 @@ bool VST3Builder::copySkinFiles (const BuildConfig& config, const juce::File& re
     if (config.logoImage.existsAsFile())
         config.logoImage.copyFileTo (skinDir.getChildFile ("logo" + config.logoImage.getFileExtension()));
 
+    if (config.knobImage.existsAsFile())
+        config.knobImage.copyFileTo (skinDir.getChildFile ("knob" + config.knobImage.getFileExtension()));
+
     return true;
 }
 
@@ -189,11 +192,17 @@ bool VST3Builder::generateInstrumentJson (const BuildConfig& config, const juce:
     auto bgExt = config.backgroundImage.existsAsFile() ? config.backgroundImage.getFileExtension() : ".png";
     auto logoExt = config.logoImage.existsAsFile() ? config.logoImage.getFileExtension() : ".png";
 
-    skin->setProperty ("background", config.backgroundImage.existsAsFile() ? "skin/background" + bgExt : "");
-    skin->setProperty ("knob_color", config.knobColour.toDisplayString (true));
-    skin->setProperty ("slider_color", config.sliderColour.toDisplayString (true));
-    skin->setProperty ("text_color", config.textColour.toDisplayString (true));
-    skin->setProperty ("logo", config.logoImage.existsAsFile() ? "skin/logo" + logoExt : "");
+    // Keys must match what SkinLoader reads
+    skin->setProperty ("background_image", config.backgroundImage.existsAsFile() ? "skin/background" + bgExt : "");
+    skin->setProperty ("logo_image", config.logoImage.existsAsFile() ? "skin/logo" + logoExt : "");
+    skin->setProperty ("knob_image", config.knobImage.existsAsFile() ? "skin/knob" + config.knobImage.getFileExtension() : "");
+    skin->setProperty ("background_color", "#" + config.backgroundColour.toDisplayString (false));
+    skin->setProperty ("knob_color", "#" + config.knobColour.toDisplayString (false));
+    skin->setProperty ("slider_color", "#" + config.sliderColour.toDisplayString (false));
+    skin->setProperty ("text_color", "#" + config.textColour.toDisplayString (false));
+    skin->setProperty ("accent_color", "#" + config.accentColour.toDisplayString (false));
+    skin->setProperty ("header_color", "#" + config.headerColour.toDisplayString (false));
+    skin->setProperty ("panel_color", "#" + config.panelColour.toDisplayString (false));
     skin->setProperty ("font", "Inter");
 
     auto* root = new juce::DynamicObject();

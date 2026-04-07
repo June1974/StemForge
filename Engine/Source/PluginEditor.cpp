@@ -26,6 +26,7 @@ void StemForgeLookAndFeel::updateFromSkin (const SkinLoader& skin)
     textColour   = skin.getTextColour();
     panelColour  = skin.getPanelColour();
     accentColour = skin.getAccentColour();
+    knobImage    = skin.getKnobImage();
 
     setColour (juce::Slider::rotarySliderFillColourId, knobColour);
     setColour (juce::Slider::rotarySliderOutlineColourId, panelColour);
@@ -47,35 +48,49 @@ void StemForgeLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, in
     auto radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
     auto centreX = bounds.getCentreX();
     auto centreY = bounds.getCentreY();
-    auto rx = centreX - radius;
-    auto ry = centreY - radius;
     auto angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
 
-    // Background arc
+    // Value arc (always drawn)
     g.setColour (panelColour.brighter (0.1f));
     juce::Path bgArc;
     bgArc.addCentredArc (centreX, centreY, radius, radius, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
     g.strokePath (bgArc, juce::PathStrokeType (3.0f));
 
-    // Value arc
     g.setColour (knobColour);
     juce::Path valueArc;
     valueArc.addCentredArc (centreX, centreY, radius, radius, 0.0f, rotaryStartAngle, angle, true);
     g.strokePath (valueArc, juce::PathStrokeType (3.0f));
 
-    // Knob center
-    auto knobRadius = radius * 0.65f;
-    g.setColour (panelColour);
-    g.fillEllipse (centreX - knobRadius, centreY - knobRadius, knobRadius * 2.0f, knobRadius * 2.0f);
+    if (knobImage.isValid())
+    {
+        // Draw knob image rotated by the current angle
+        auto imgSize = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.85f;
+        auto imgBounds = juce::Rectangle<float> (imgSize, imgSize).withCentre ({ centreX, centreY });
 
-    // Pointer
-    juce::Path pointer;
-    auto pointerLength = knobRadius * 0.8f;
-    auto pointerThickness = 2.5f;
-    pointer.addRectangle (-pointerThickness * 0.5f, -pointerLength, pointerThickness, pointerLength);
-    pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (centreX, centreY));
-    g.setColour (knobColour);
-    g.fillPath (pointer);
+        auto rotation = angle - juce::MathConstants<float>::pi; // center the rotation
+        auto transform = juce::AffineTransform::rotation (rotation, centreX, centreY);
+
+        g.saveState();
+        g.addTransform (transform);
+        g.drawImage (knobImage, imgBounds, juce::RectanglePlacement::centred);
+        g.restoreState();
+    }
+    else
+    {
+        // Default knob drawing
+        auto knobRadius = radius * 0.65f;
+        g.setColour (panelColour);
+        g.fillEllipse (centreX - knobRadius, centreY - knobRadius, knobRadius * 2.0f, knobRadius * 2.0f);
+
+        // Pointer
+        juce::Path pointer;
+        auto pointerLength = knobRadius * 0.8f;
+        auto pointerThickness = 2.5f;
+        pointer.addRectangle (-pointerThickness * 0.5f, -pointerLength, pointerThickness, pointerLength);
+        pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (centreX, centreY));
+        g.setColour (knobColour);
+        g.fillPath (pointer);
+    }
 }
 
 void StemForgeLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,

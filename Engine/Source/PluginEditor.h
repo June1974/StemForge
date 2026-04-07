@@ -32,6 +32,7 @@ private:
     juce::Colour textColour   { 0xffcdd6f4 };
     juce::Colour panelColour  { 0xff313244 };
     juce::Colour accentColour { 0xfff38ba8 };
+    juce::Image knobImage;
 };
 
 class StemForgeAudioProcessorEditor : public juce::AudioProcessorEditor
