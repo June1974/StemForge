@@ -13,7 +13,7 @@ StemPanel::StemStrip::StemStrip (const juce::String& name,
 {
     nameLabel.setText (name, juce::dontSendNotification);
     nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-    nameLabel.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    nameLabel.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     addAndMakeVisible (nameLabel);
 
     soloButton.setColour (juce::ToggleButton::textColourId, juce::Colours::yellow);
@@ -96,6 +96,7 @@ void StemPanel::StemStrip::startPlayback()
         transportSource.start();
 
         playButton.setButtonText ("Stop");
+        playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFFDC3545));
     }
 }
 
@@ -108,6 +109,7 @@ void StemPanel::StemStrip::stopPlayback()
     readerSource.reset();
 
     playButton.setButtonText ("Play");
+    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF28A745));
 }
 
 void StemPanel::StemStrip::paint (juce::Graphics& g)
@@ -127,6 +129,12 @@ void StemPanel::StemStrip::paint (juce::Graphics& g)
     {
         g.setColour (muted ? juce::Colours::grey : juce::Colour (0xFF00D4AA));
         thumbnail.drawChannels (g, waveArea, 0.0, thumbnail.getTotalLength(), 1.0f);
+    }
+    else
+    {
+        g.setColour (juce::Colours::grey.withAlpha (0.3f));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText ("(empty)", waveArea, juce::Justification::centred);
     }
 
     // Border
@@ -165,9 +173,12 @@ StemPanel::StemPanel (juce::AudioFormatManager& fmtMgr,
     vocalsStrip = std::make_unique<StemStrip> ("Vocals", formatManager, deviceManager);
     bassStrip   = std::make_unique<StemStrip> ("Bass",   formatManager, deviceManager);
     drumsStrip  = std::make_unique<StemStrip> ("Drums",  formatManager, deviceManager);
+    guitarStrip = std::make_unique<StemStrip> ("Guitar", formatManager, deviceManager);
+    pianoStrip  = std::make_unique<StemStrip> ("Piano",  formatManager, deviceManager);
     otherStrip  = std::make_unique<StemStrip> ("Other",  formatManager, deviceManager);
 
-    strips = { vocalsStrip.get(), bassStrip.get(), drumsStrip.get(), otherStrip.get() };
+    strips = { vocalsStrip.get(), bassStrip.get(), drumsStrip.get(),
+               guitarStrip.get(), pianoStrip.get(), otherStrip.get() };
 
     for (auto* strip : strips)
     {
@@ -181,12 +192,6 @@ StemPanel::StemPanel (juce::AudioFormatManager& fmtMgr,
 
         strip->onSoloChanged = [this]()
         {
-            // If any strip is soloed, mute all non-soloed strips' playback
-            bool anySoloed = false;
-            for (auto* s : strips)
-                if (s->isSoloed()) anySoloed = true;
-
-            // Visual refresh
             for (auto* s : strips)
                 s->repaint();
         };
@@ -206,6 +211,8 @@ void StemPanel::loadStems (const StemSeparator::StemPaths& paths)
     if (paths.vocals.existsAsFile()) vocalsStrip->loadFile (paths.vocals);
     if (paths.bass.existsAsFile())   bassStrip->loadFile (paths.bass);
     if (paths.drums.existsAsFile())  drumsStrip->loadFile (paths.drums);
+    if (paths.guitar.existsAsFile()) guitarStrip->loadFile (paths.guitar);
+    if (paths.piano.existsAsFile())  pianoStrip->loadFile (paths.piano);
     if (paths.other.existsAsFile())  otherStrip->loadFile (paths.other);
 
     repaint();
@@ -219,7 +226,7 @@ void StemPanel::paint (juce::Graphics& g)
 void StemPanel::resized()
 {
     auto area = getLocalBounds().reduced (4);
-    int stripHeight = area.getHeight() / 4;
+    int stripHeight = area.getHeight() / static_cast<int> (strips.size());
 
     for (auto* strip : strips)
     {

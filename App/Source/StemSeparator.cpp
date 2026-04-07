@@ -48,6 +48,14 @@ StemSeparator::SeparationThread::SeparationThread (const juce::File& input,
 {
 }
 
+static void writeDebugLog (const juce::String& msg)
+{
+    // Write debug log to a file next to the exe so user can check
+    auto logFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                       .getSiblingFile ("StemForge_debug.log");
+    logFile.appendText (juce::Time::getCurrentTime().toString (true, true, true, true) + "  " + msg + "\n");
+}
+
 void StemSeparator::SeparationThread::run()
 {
     // Build command: python separate.py --input <wav> --output <dir>
@@ -56,16 +64,47 @@ void StemSeparator::SeparationThread::run()
     auto projectRoot = appDir.getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory();
     auto scriptFile = projectRoot.getChildFile ("Python").getChildFile ("separate.py");
 
-    juce::String command = juce::String ("python \"") + scriptFile.getFullPathName() + "\""
+    // Find Python executable - try several locations (avoid WindowsApps alias)
+    juce::String pythonExe;
+    juce::StringArray pythonPaths = {
+        "C:\\Users\\Hp Zenbook\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+        "C:\\Python314\\python.exe",
+        "C:\\Python313\\python.exe",
+        "C:\\Python312\\python.exe",
+        "C:\\Program Files\\Python314\\python.exe",
+        "C:\\Program Files\\Python313\\python.exe"
+    };
+    for (auto& p : pythonPaths)
+    {
+        if (juce::File (p).existsAsFile())
+        {
+            pythonExe = p;
+            break;
+        }
+    }
+
+    if (pythonExe.isEmpty())
+        pythonExe = "python";  // fallback to PATH
+
+    juce::String command = juce::String ("\"") + pythonExe + "\" \""
+        + scriptFile.getFullPathName() + "\""
         + " --input \"" + inputFile.getFullPathName() + "\""
         + " --output \"" + outputDir.getFullPathName() + "\"";
+
+    writeDebugLog ("=== SEPARATION START ===");
+    writeDebugLog ("Python: " + pythonExe);
+    writeDebugLog ("Script: " + scriptFile.getFullPathName() + " exists=" + juce::String (scriptFile.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Input:  " + inputFile.getFullPathName() + " exists=" + juce::String (inputFile.existsAsFile() ? "true" : "false") + " size=" + juce::String (inputFile.getSize()));
+    writeDebugLog ("Output: " + outputDir.getFullPathName());
+    writeDebugLog ("Command: " + command);
 
     juce::ChildProcess process;
     bool started = process.start (command);
 
     if (! started)
     {
-        // Process failed to start -- return empty paths
+        writeDebugLog ("ERROR: ChildProcess.start() returned false!");
+
         StemPaths emptyPaths;
         emptyPaths.outputDir = outputDir;
 
@@ -74,6 +113,8 @@ void StemSeparator::SeparationThread::run()
 
         return;
     }
+
+    writeDebugLog ("Process started OK, reading output...");
 
     // Read output line by line, looking for progress and JSON result
     juce::String accumulatedOutput;
@@ -100,7 +141,6 @@ void StemSeparator::SeparationThread::run()
                 if (line.isEmpty())
                     continue;
 
-                // Check for progress: lines like "PROGRESS: 0.45"
                 if (line.startsWith ("PROGRESS:"))
                 {
                     float progress = line.fromFirstOccurrenceOf ("PROGRESS:", false, true)
@@ -108,7 +148,6 @@ void StemSeparator::SeparationThread::run()
                     if (progressCallback)
                         progressCallback (juce::jlimit (0.0f, 1.0f, progress));
                 }
-                // Check for JSON output (starts with '{')
                 else if (line.startsWith ("{"))
                 {
                     lastJsonLine = line;
@@ -119,7 +158,6 @@ void StemSeparator::SeparationThread::run()
         if (! process.isRunning())
             break;
 
-        // Small sleep to avoid busy-waiting
         Thread::sleep (100);
     }
 
@@ -143,6 +181,10 @@ void StemSeparator::SeparationThread::run()
         }
     }
 
+    writeDebugLog ("Process finished. Output length: " + juce::String (accumulatedOutput.length()));
+    writeDebugLog ("Full output:\n" + accumulatedOutput);
+    writeDebugLog ("Last JSON: " + lastJsonLine);
+
     // Parse the JSON output for stem paths
     StemPaths paths;
     paths.outputDir = outputDir;
@@ -157,8 +199,18 @@ void StemSeparator::SeparationThread::run()
         paths.vocals = outputDir.getChildFile ("vocals.wav");
         paths.bass   = outputDir.getChildFile ("bass.wav");
         paths.drums  = outputDir.getChildFile ("drums.wav");
+        paths.guitar = outputDir.getChildFile ("guitar.wav");
+        paths.piano  = outputDir.getChildFile ("piano.wav");
         paths.other  = outputDir.getChildFile ("other.wav");
     }
+
+    writeDebugLog ("Vocals: " + paths.vocals.getFullPathName() + " exists=" + juce::String (paths.vocals.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Bass:   " + paths.bass.getFullPathName() + " exists=" + juce::String (paths.bass.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Drums:  " + paths.drums.getFullPathName() + " exists=" + juce::String (paths.drums.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Guitar: " + paths.guitar.getFullPathName() + " exists=" + juce::String (paths.guitar.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Piano:  " + paths.piano.getFullPathName() + " exists=" + juce::String (paths.piano.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("Other:  " + paths.other.getFullPathName() + " exists=" + juce::String (paths.other.existsAsFile() ? "true" : "false"));
+    writeDebugLog ("=== SEPARATION END ===\n");
 
     if (progressCallback)
         progressCallback (1.0f);
@@ -177,15 +229,20 @@ StemSeparator::StemPaths StemSeparator::SeparationThread::parseJsonOutput (
 
     if (json.isObject())
     {
+        // The Python script outputs: {"success": true, "stems": {"vocals": "path", ...}}
+        auto stemsObj = json.getProperty ("stems", {});
+
+        // If "stems" key exists, use it; otherwise try top-level keys
+        auto source = stemsObj.isObject() ? stemsObj : json;
+
         auto getPath = [&] (const juce::String& key) -> juce::File
         {
-            auto val = json.getProperty (key, {});
+            auto val = source.getProperty (key, {});
             if (val.isString())
             {
                 juce::String pathStr = val.toString();
-                juce::File f (pathStr);
                 if (juce::File::isAbsolutePath (pathStr))
-                    return f;
+                    return juce::File (pathStr);
                 return outDir.getChildFile (pathStr);
             }
             return {};
@@ -194,6 +251,8 @@ StemSeparator::StemPaths StemSeparator::SeparationThread::parseJsonOutput (
         paths.vocals = getPath ("vocals");
         paths.bass   = getPath ("bass");
         paths.drums  = getPath ("drums");
+        paths.guitar = getPath ("guitar");
+        paths.piano  = getPath ("piano");
         paths.other  = getPath ("other");
     }
 

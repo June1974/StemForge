@@ -23,6 +23,7 @@ public:
         juce::String errorMessage;
         std::vector<SliceInfo> slices;
         juce::File outputDir;
+        juce::File mappingFile;
     };
 
     using CompletionCallback = std::function<void (const SliceResult& result)>;
@@ -50,8 +51,6 @@ private:
         void run() override;
 
     private:
-        SliceResult parseJsonResult (const juce::String& json, const juce::File& outDir);
-
         juce::File inputFile;
         juce::File outputDir;
         juce::String type;

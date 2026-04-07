@@ -15,6 +15,7 @@ public:
         bool installToSystem        = false;
 
         juce::Array<juce::File> sampleFiles;
+        juce::File mappingFile;  // Pre-generated mapping.json from slicer
 
         // Skin
         juce::File backgroundImage;

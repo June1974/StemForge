@@ -2,14 +2,14 @@
 """
 StemForge - Demucs Source Separation Script
 
-Separates an audio file into 4 stems (vocals, bass, drums, other)
-using the Demucs neural network model.
+Separates an audio file into 6 stems (vocals, bass, drums, guitar, piano, other)
+using the Demucs neural network model (htdemucs_6s).
 
 Usage:
-    python separate.py --input <wav_path> --output <output_dir> [--model htdemucs_ft]
+    python separate.py --input <wav_path> --output <output_dir> [--model htdemucs_6s]
 
 Output (stdout):
-    {"success": true, "stems": {"vocals": "...", "bass": "...", "drums": "...", "other": "..."}}
+    {"success": true, "stems": {"vocals": "...", "bass": "...", "drums": "...", "guitar": "...", "piano": "...", "other": "..."}}
     {"success": false, "error": "message"}
 
 Progress is logged to stderr.
@@ -82,7 +82,7 @@ def load_audio(path: str, target_sr: int = 44100) -> tuple[np.ndarray, int]:
 def separate(
     input_path: str,
     output_dir: str,
-    model_name: str = "htdemucs_ft",
+    model_name: str = "htdemucs_6s",
 ) -> dict:
     """
     Run Demucs separation and save stems as WAV files.
@@ -119,10 +119,15 @@ def separate(
     # Convert to torch tensor: shape (batch, channels, samples)
     audio_tensor = torch.from_numpy(audio).float().unsqueeze(0).to(device)
 
-    # Run separation
-    logger.info("Running separation... (this may take a few minutes)")
+    # Run separation with quality settings
+    # shifts=5 improves quality significantly by averaging multiple shifted predictions
+    # overlap=0.25 ensures smooth transitions between segments
+    # split=True allows processing long audio in chunks
+    logger.info("Running separation with high quality (shifts=5)... this may take several minutes")
     with torch.no_grad():
-        sources = apply_model(model, audio_tensor, device=device)
+        sources = apply_model(model, audio_tensor, device=device,
+                              shifts=5, overlap=0.25, split=True,
+                              progress=True)
 
     # sources shape: (batch, num_sources, channels, samples)
     sources = sources[0]  # remove batch dim -> (num_sources, channels, samples)
@@ -143,7 +148,7 @@ def separate(
         stem_audio = np.clip(stem_audio, -1.0, 1.0)
 
         out_path = os.path.join(output_dir, f"{name}.wav")
-        sf.write(out_path, stem_audio, sr, subtype="FLOAT")
+        sf.write(out_path, stem_audio, sr, subtype="PCM_24")
         result_paths[name] = out_path
         logger.info("Saved %s -> %s", name, out_path)
 
@@ -163,7 +168,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--model",
-        default="htdemucs_ft",
+        default="htdemucs_6s",
         help="Demucs model name (default: htdemucs_ft)",
     )
     args = parser.parse_args()

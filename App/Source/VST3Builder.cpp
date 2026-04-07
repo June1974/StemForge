@@ -87,32 +87,36 @@ bool VST3Builder::createFolderStructure (const juce::File& bundleRoot)
 
 bool VST3Builder::copySamplerDll (const juce::File& bundleRoot)
 {
-    // Look for the compiled StemForgeSampler VST3 DLL in known locations
-    auto appDir = juce::File::getSpecialLocation (juce::File::currentApplicationFile).getParentDirectory();
-    auto searchPaths = juce::Array<juce::File> {
-        appDir.getChildFile ("StemForgeSampler.vst3"),
-        appDir.getParentDirectory().getChildFile ("Engine").getChildFile ("StemForgeSampler_artefacts")
-            .getChildFile ("Release").getChildFile ("VST3").getChildFile ("StemForge Sampler.vst3")
-            .getChildFile ("Contents").getChildFile ("x86_64-win").getChildFile ("StemForge Sampler.vst3"),
-        appDir.getParentDirectory().getChildFile ("build").getChildFile ("Engine")
-            .getChildFile ("StemForgeSampler_artefacts").getChildFile ("Release").getChildFile ("VST3")
-            .getChildFile ("StemForge Sampler.vst3").getChildFile ("Contents")
-            .getChildFile ("x86_64-win").getChildFile ("StemForge Sampler.vst3")
-    };
+    // The exe is at: build/App/StemForgeApp_artefacts/Release/StemForge.exe
+    // The DLL is at: build/Engine/StemForgeSampler_artefacts/Release/VST3/StemForge Sampler.vst3/Contents/x86_64-win/StemForge Sampler.vst3
+    auto appDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    // Go up to build root: Release -> StemForgeApp_artefacts -> App -> build
+    auto buildRoot = appDir.getParentDirectory().getParentDirectory().getParentDirectory();
+
+    auto dllPath = buildRoot.getChildFile ("Engine")
+        .getChildFile ("StemForgeSampler_artefacts")
+        .getChildFile ("Release").getChildFile ("VST3")
+        .getChildFile ("StemForge Sampler.vst3")
+        .getChildFile ("Contents").getChildFile ("x86_64-win")
+        .getChildFile ("StemForge Sampler.vst3");
 
     auto destDir = bundleRoot.getChildFile ("Contents").getChildFile ("x86_64-win");
+    auto destFile = destDir.getChildFile (bundleRoot.getFileNameWithoutExtension() + ".vst3");
 
-    for (auto& candidate : searchPaths)
-    {
-        if (candidate.existsAsFile())
-            return candidate.copyFileTo (destDir.getChildFile ("StemForge Sampler.vst3"));
-    }
+    juce::Logger::writeToLog ("VST3Builder: Looking for DLL at: " + dllPath.getFullPathName());
+    juce::Logger::writeToLog ("VST3Builder: DLL exists: " + juce::String (dllPath.existsAsFile() ? "YES" : "NO"));
+    juce::Logger::writeToLog ("VST3Builder: Copying to: " + destFile.getFullPathName());
 
-    // If no pre-compiled DLL found, create a placeholder readme
-    destDir.getChildFile ("README.txt").replaceWithText (
-        "Place the compiled StemForge Sampler.vst3 DLL in this directory.\n"
-        "Build the Engine project first with CMake.\n");
-    return true;
+    if (dllPath.existsAsFile())
+        return dllPath.copyFileTo (destFile);
+
+    // Also try next to the exe
+    auto localDll = appDir.getChildFile ("StemForge Sampler.vst3");
+    if (localDll.existsAsFile())
+        return localDll.copyFileTo (destFile);
+
+    juce::Logger::writeToLog ("VST3Builder: ERROR - DLL not found!");
+    return false;
 }
 
 bool VST3Builder::copySamples (const BuildConfig& config, const juce::File& resourcesDir)
@@ -145,11 +149,9 @@ bool VST3Builder::copySkinFiles (const BuildConfig& config, const juce::File& re
 
 bool VST3Builder::generateMappingJson (const BuildConfig& config, const juce::File& resourcesDir)
 {
-    // Check if a mapping.json already exists in the samples directory
-    // If so, copy it. Otherwise, generate a basic one from the sample files.
-    auto existingMapping = config.outputDir.getChildFile ("mapping.json");
-    if (existingMapping.existsAsFile())
-        return existingMapping.copyFileTo (resourcesDir.getChildFile ("mapping.json"));
+    // Use the pre-generated mapping from the slicer if available
+    if (config.mappingFile.existsAsFile())
+        return config.mappingFile.copyFileTo (resourcesDir.getChildFile ("mapping.json"));
 
     // Generate basic mapping from sample filenames
     auto samplesArray = juce::Array<juce::var>();

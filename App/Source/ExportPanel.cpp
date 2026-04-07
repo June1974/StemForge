@@ -122,10 +122,19 @@ void ExportPanel::startBuild()
     config.outputDir = outputDir;
     config.installToSystem = installToSystemToggle.getToggleState();
 
+    // The slicer creates: samplesDir/samples/*.wav and samplesDir/mapping.json
     if (samplesDir.isDirectory())
     {
-        for (const auto& entry : juce::RangedDirectoryIterator (samplesDir, false, "*.wav"))
+        auto subDir = samplesDir.getChildFile ("samples");
+        auto searchDir = subDir.isDirectory() ? subDir : samplesDir;
+
+        for (const auto& entry : juce::RangedDirectoryIterator (searchDir, false, "*.wav"))
             config.sampleFiles.add (entry.getFile());
+
+        // Pass the mapping file if it exists
+        auto slicerMapping = samplesDir.getChildFile ("mapping.json");
+        if (slicerMapping.existsAsFile())
+            config.mappingFile = slicerMapping;
     }
 
     if (skinEditorRef != nullptr)

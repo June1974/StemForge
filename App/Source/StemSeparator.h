@@ -11,6 +11,8 @@ public:
         juce::File vocals;
         juce::File bass;
         juce::File drums;
+        juce::File guitar;
+        juce::File piano;
         juce::File other;
         juce::File outputDir;
     };

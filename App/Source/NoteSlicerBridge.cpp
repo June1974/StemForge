@@ -23,7 +23,7 @@ void NoteSlicerBridge::cancel()
     if (thread != nullptr)
     {
         thread->signalThreadShouldExit();
-        thread->waitForThreadToExit (10000);
+        thread->waitForThreadToExit (30000);
         thread.reset();
     }
 }
@@ -31,6 +31,13 @@ void NoteSlicerBridge::cancel()
 bool NoteSlicerBridge::isRunning() const
 {
     return thread != nullptr && thread->isThreadRunning();
+}
+
+static void writeSlicerLog (const juce::String& msg)
+{
+    auto logFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                       .getSiblingFile ("StemForge_slicer.log");
+    logFile.appendText (juce::Time::getCurrentTime().toString (true, true, true, true) + "  " + msg + "\n");
 }
 
 //==============================================================================
@@ -52,10 +59,38 @@ void NoteSlicerBridge::SlicerThread::run()
     auto projectRoot = appDir.getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory();
     auto scriptFile = projectRoot.getChildFile ("Python").getChildFile ("slice_notes.py");
 
-    juce::String command = juce::String ("python \"") + scriptFile.getFullPathName() + "\""
-        " --input \"" + inputFile.getFullPathName() + "\""
-        " --output \"" + outputDir.getFullPathName() + "\""
-        " --type " + type;
+    // Find Python executable (same logic as StemSeparator)
+    juce::String pythonExe;
+    juce::StringArray pythonPaths = {
+        "C:\\Users\\Hp Zenbook\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+        "C:\\Python314\\python.exe",
+        "C:\\Python313\\python.exe",
+        "C:\\Python312\\python.exe",
+        "C:\\Program Files\\Python314\\python.exe",
+        "C:\\Program Files\\Python313\\python.exe"
+    };
+    for (auto& p : pythonPaths)
+    {
+        if (juce::File (p).existsAsFile())
+        {
+            pythonExe = p;
+            break;
+        }
+    }
+    if (pythonExe.isEmpty())
+        pythonExe = "python";
+
+    juce::String command = juce::String ("\"") + pythonExe + "\" \""
+        + scriptFile.getFullPathName() + "\""
+        + " --input \"" + inputFile.getFullPathName() + "\""
+        + " --output \"" + outputDir.getFullPathName() + "\""
+        + " --type " + type
+        + " --silence_threshold -50";  // Lower threshold to catch more content
+
+    writeSlicerLog ("=== SLICE START ===");
+    writeSlicerLog ("Command: " + command);
+    writeSlicerLog ("Script exists: " + juce::String (scriptFile.existsAsFile() ? "true" : "false"));
+    writeSlicerLog ("Input exists: " + juce::String (inputFile.existsAsFile() ? "true" : "false"));
 
     juce::ChildProcess process;
     bool started = process.start (command);
@@ -65,11 +100,14 @@ void NoteSlicerBridge::SlicerThread::run()
 
     if (! started)
     {
+        writeSlicerLog ("ERROR: Failed to start process");
         result.errorMessage = "Failed to start Python slice_notes.py process.";
         if (completionCallback)
             completionCallback (result);
         return;
     }
+
+    writeSlicerLog ("Process started OK");
 
     // Read all output
     juce::String accumulatedOutput;
@@ -121,19 +159,93 @@ void NoteSlicerBridge::SlicerThread::run()
         }
     }
 
+    writeSlicerLog ("Output:\n" + accumulatedOutput);
+    writeSlicerLog ("JSON: " + lastJsonLine);
+
     if (lastJsonLine.isNotEmpty())
     {
-        result = parseJsonResult (lastJsonLine, outputDir);
+        auto json = juce::JSON::parse (lastJsonLine);
+
+        if (json.isObject())
+        {
+            bool success = static_cast<bool> (json.getProperty ("success", false));
+
+            if (success)
+            {
+                // The Python script returns: {"success": true, "mapping": "path/to/mapping.json", "num_samples": N}
+                // We need to load the mapping.json to get the actual slices
+                auto mappingPathStr = json.getProperty ("mapping", "").toString();
+                juce::File mappingFile;
+
+                if (juce::File::isAbsolutePath (mappingPathStr))
+                    mappingFile = juce::File (mappingPathStr);
+                else
+                    mappingFile = outputDir.getChildFile (mappingPathStr);
+
+                writeSlicerLog ("Mapping file: " + mappingFile.getFullPathName()
+                    + " exists=" + juce::String (mappingFile.existsAsFile() ? "true" : "false"));
+
+                if (mappingFile.existsAsFile())
+                {
+                    auto mappingJson = juce::JSON::parse (mappingFile.loadFileAsString());
+
+                    if (mappingJson.isObject())
+                    {
+                        auto samplesArray = mappingJson.getProperty ("samples", {});
+
+                        if (samplesArray.isArray())
+                        {
+                            for (int i = 0; i < samplesArray.size(); ++i)
+                            {
+                                auto item = samplesArray[i];
+                                if (! item.isObject())
+                                    continue;
+
+                                SliceInfo info;
+
+                                auto filePath = item.getProperty ("file", "").toString();
+                                if (filePath.isNotEmpty())
+                                {
+                                    if (juce::File::isAbsolutePath (filePath))
+                                        info.file = juce::File (filePath);
+                                    else
+                                        info.file = outputDir.getChildFile (filePath);
+                                }
+
+                                info.rootNote     = static_cast<int> (item.getProperty ("root_note", 60));
+                                info.velocityLow  = static_cast<int> (item.getProperty ("lo_vel", 0));
+                                info.velocityHigh = static_cast<int> (item.getProperty ("hi_vel", 127));
+                                info.name         = info.file.getFileNameWithoutExtension();
+
+                                result.slices.push_back (info);
+                            }
+                        }
+                    }
+
+                    result.mappingFile = mappingFile;
+                    result.success = ! result.slices.empty();
+                }
+                else
+                {
+                    result.errorMessage = "Mapping file not found: " + mappingFile.getFullPathName();
+                }
+            }
+            else
+            {
+                result.errorMessage = json.getProperty ("error", "Unknown error").toString();
+            }
+        }
     }
-    else
+
+    // Fallback: scan the output directory for WAV files
+    if (! result.success && result.slices.empty())
     {
-        // Fallback: scan the output directory for WAV files
-        auto files = outputDir.findChildFiles (juce::File::findFiles, false, "*.wav");
+        auto samplesSubDir = outputDir.getChildFile ("samples");
+        auto searchDir = samplesSubDir.isDirectory() ? samplesSubDir : outputDir;
+        auto files = searchDir.findChildFiles (juce::File::findFiles, false, "*.wav");
         files.sort();
 
-        int noteNum = 36; // Start at C2 for percussive, C3 (48) for melodic
-        if (type == "melodic")
-            noteNum = 48;
+        int noteNum = (type == "melodic") ? 48 : 36;
 
         for (auto& f : files)
         {
@@ -148,71 +260,15 @@ void NoteSlicerBridge::SlicerThread::run()
 
         result.success = ! result.slices.empty();
         if (! result.success)
-            result.errorMessage = "No slices produced. Check Python output:\n" + accumulatedOutput;
+            result.errorMessage = "No slices produced. Output:\n" + accumulatedOutput;
     }
+
+    writeSlicerLog ("Result: success=" + juce::String (result.success ? "true" : "false")
+        + " slices=" + juce::String (static_cast<int> (result.slices.size())));
+    writeSlicerLog ("=== SLICE END ===\n");
 
     result.outputDir = outputDir;
 
     if (completionCallback)
         completionCallback (result);
-}
-
-NoteSlicerBridge::SliceResult NoteSlicerBridge::SlicerThread::parseJsonResult (
-    const juce::String& jsonStr, const juce::File& outDir)
-{
-    SliceResult result;
-    result.outputDir = outDir;
-
-    auto json = juce::JSON::parse (jsonStr);
-
-    // Support both object with "slices" array and direct array
-    juce::var slicesArray;
-
-    if (json.isObject())
-    {
-        slicesArray = json.getProperty ("slices", {});
-        if (json.hasProperty ("success"))
-            result.success = static_cast<bool> (json.getProperty ("success", false));
-        if (json.hasProperty ("error"))
-            result.errorMessage = json.getProperty ("error", "").toString();
-    }
-    else if (json.isArray())
-    {
-        slicesArray = json;
-    }
-
-    if (slicesArray.isArray())
-    {
-        for (int i = 0; i < slicesArray.size(); ++i)
-        {
-            auto item = slicesArray[i];
-            if (! item.isObject())
-                continue;
-
-            SliceInfo info;
-
-            auto filePath = item.getProperty ("file", "").toString();
-            if (filePath.isNotEmpty())
-            {
-                juce::File f (filePath);
-                info.file = juce::File::isAbsolutePath (filePath) ? f : outDir.getChildFile (filePath);
-            }
-
-            info.rootNote     = static_cast<int> (item.getProperty ("root_note", 60));
-            info.velocityLow  = static_cast<int> (item.getProperty ("velocity_low", 0));
-            info.velocityHigh = static_cast<int> (item.getProperty ("velocity_high", 127));
-            info.startTime    = static_cast<double> (item.getProperty ("start_time", 0.0));
-            info.endTime      = static_cast<double> (item.getProperty ("end_time", 0.0));
-            info.name         = item.getProperty ("name", "").toString();
-
-            if (info.name.isEmpty())
-                info.name = info.file.getFileNameWithoutExtension();
-
-            result.slices.push_back (info);
-        }
-
-        result.success = ! result.slices.empty();
-    }
-
-    return result;
 }

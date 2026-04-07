@@ -75,6 +75,8 @@ private:
     std::unique_ptr<StemStrip> vocalsStrip;
     std::unique_ptr<StemStrip> bassStrip;
     std::unique_ptr<StemStrip> drumsStrip;
+    std::unique_ptr<StemStrip> guitarStrip;
+    std::unique_ptr<StemStrip> pianoStrip;
     std::unique_ptr<StemStrip> otherStrip;
 
     std::vector<StemStrip*> strips;

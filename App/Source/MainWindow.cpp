@@ -324,7 +324,11 @@ void MainContentComponent::startSeparation()
     if (! selRange.isEmpty())
     {
         inputFile = tempDir.getChildFile ("selection.wav");
-        audioLoader.saveRegionToWav (currentBuffer, currentSampleRate, selRange, inputFile);
+        bool saved = audioLoader.saveRegionToWav (currentBuffer, currentSampleRate, selRange, inputFile);
+        juce::Logger::writeToLog ("Selection saved: " + juce::String (saved ? "YES" : "NO")
+            + " path: " + inputFile.getFullPathName()
+            + " exists: " + juce::String (inputFile.existsAsFile() ? "YES" : "NO")
+            + " size: " + juce::String (inputFile.getSize()));
         updateStatusBar ("Separating selected region... (this may take several minutes on CPU)");
     }
     else
@@ -355,7 +359,8 @@ void MainContentComponent::onStemsSeparated (const StemSeparator::StemPaths& pat
     separateButton.setButtonText ("Separate Instruments");
 
     if (paths.vocals.existsAsFile() || paths.bass.existsAsFile()
-        || paths.drums.existsAsFile() || paths.other.existsAsFile())
+        || paths.drums.existsAsFile() || paths.guitar.existsAsFile()
+        || paths.piano.existsAsFile() || paths.other.existsAsFile())
     {
         appState = AppState::StemsSeparated;
 
@@ -374,10 +379,13 @@ void MainContentComponent::onStemsSeparated (const StemSeparator::StemPaths& pat
     else
     {
         appState = AppState::FileLoaded;
-        updateStatusBar ("Separation failed. Check that Python and Demucs are installed.");
+        auto logFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                           .getSiblingFile ("StemForge_debug.log");
+        updateStatusBar ("Separation failed. Check log: " + logFile.getFullPathName());
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
             "Separation Failed",
             "Could not separate stems.\n\n"
+            "Check debug log:\n" + logFile.getFullPathName() + "\n\n"
             "Make sure Python and Demucs are installed:\n"
             "  pip install demucs torch librosa soundfile");
     }
